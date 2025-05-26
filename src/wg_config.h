@@ -26,7 +26,7 @@ struct configuration {
 
 	struct in_addr peer_vpnIP;                  // peer VPN IP address
 	struct in_addr epIP;                        // endpoint IP address (IPv4)
-	uint8_t allowed_ips[128];                   // peer allowed ips(networks)
+	uint8_t allowed_ips[256];                   // peer allowed ips(networks)
 
 	uint8_t private_key[WG_KEY_LEN_BASE64];     // my vpn private key
 	uint8_t public_key[WG_KEY_LEN_BASE64];      // peer vpn public key
@@ -45,6 +45,10 @@ struct configuration {
 #ifdef HAVE_LINUX
     int txqueue;                                // TX queue length for the TUN device (0 means default)
     int tun_one_queue;                          // Single queue mode
+#endif
+
+#ifdef WG_AUTO_CONNECT
+	int start_vpn;                              // START_VPN flag
 #endif
 };
 

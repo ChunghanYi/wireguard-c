@@ -60,6 +60,10 @@ void initConfig() {
 	config.txqueue = 0;
 	config.tun_one_queue = 0;
 #endif
+
+#ifdef WG_AUTO_CONNECT
+	config.start_vpn = 0;
+#endif
 }
 
 #ifdef HAVE_IFADDRS_H

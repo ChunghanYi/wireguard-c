@@ -43,6 +43,9 @@
 #include "wireguard_vpn.h"
 #include "wg_main.h"
 #include "wg_timer.h"
+#ifdef WG_AUTO_CONNECT
+#include "wg_comm.h"
+#endif
 
 #if !defined(WG_CLIENT_PRIVATE_KEY) || !defined(WG_PEER_PUBLIC_KEY)
 #error "Please update configuratiuon with your VPN-specific keys!"
@@ -77,8 +80,10 @@ int wireguard_setup(void) {
 
 	// Initialise the first WireGuard peer structure
 	wireguardif_peer_init(&peer);
+
 	memset(peer.public_key, 0, WG_KEY_LEN_BASE64);
 	memcpy(peer.public_key, config.public_key, WG_KEY_LEN_BASE64-1);
+
 	peer.preshared_key = NULL;
 
 	// Allow all IPs through tunnel

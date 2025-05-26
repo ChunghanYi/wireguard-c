@@ -15,14 +15,11 @@ RM		= rm
 LIBS	= -lpthread
 
 CFLAGS	= -W -Wall -D_GNU_SOURCE -g
-OFLAGS  = -W -Wall -D_GNU_SOURCE -g
+#CFLAGS	= -W -Wall -D_GNU_SOURCE -DWG_AUTO_CONNECT -g
 
 TARGET	= wireguard
 
 .SUFFIXES: .c .cpp .o .O .h
-
-.c.o:
-	$(CC) $(OFLAGS) -c $< -o $@
 
 all	:	$(TARGET)
 

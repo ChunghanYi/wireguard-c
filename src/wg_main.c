@@ -27,7 +27,7 @@
 #include "lib/log.h"
 #include "lib/pthread_wrap.h"
 
-#define VERSION "0.9.90"
+#define VERSION "0.9.91"
 
 volatile sig_atomic_t end_wireguard = 0;
 static char *pidfile = NULL;
@@ -180,9 +180,11 @@ static void *sig_handler(void *arg __attribute__((unused))) {
 			case SIGQUIT:
 				end_wireguard = 1;
 				// terminate timer
-				stop_timer(wg_netif->timer);
+				if (wg_netif) {
+					stop_timer(wg_netif->timer);
+				}
 				log_message("Received signal %d, exiting...", sig);
-				return NULL;
+				exit(0);
 			case SIGALRM:
 				break;
 			default:
@@ -196,6 +198,11 @@ int main (int argc, char **argv) {
 	int pa;
 	int exit_status = EXIT_SUCCESS;
 	int log_level = 0;
+	int tunfd;
+#ifdef WG_AUTO_CONNECT
+	int sd;
+	struct comm_args args;
+#endif
 
 	initConfig();
 
@@ -228,6 +235,42 @@ int main (int argc, char **argv) {
 	/* start the signal handler */
 	createDetachedThread(sig_handler, NULL);
 
+#ifdef WG_AUTO_CONNECT
+	/* Create a inet loopback socket and receive a VPN info */
+	sd = create_loopback_socket();
+	if (sd < 0) {
+		log_error(errno, "Could not open loopback socket.");
+		exit_status = EXIT_FAILURE;
+		goto clean_end;
+	} else {
+		if (fcntl(sd, F_SETFL, O_NONBLOCK) == -1) {
+			log_error(errno, "Could not set non-blocking mode on the socket.");
+			exit_status = EXIT_FAILURE;
+			goto clean_end;
+		}
+	}
+#endif
+
+	tunfd = init_tun();
+	if (tunfd < 0) {
+		log_error(errno, "Could not create tun device file.");
+		exit_status = EXIT_FAILURE;
+		goto clean_end;
+	}
+
+#ifdef WG_AUTO_CONNECT
+	/* Wait until the vpn start event arrives from wg_autoc */
+	args.sockfd = sd;
+	createThread(recv_ac_vpninfo, &args);
+
+	if (end_wireguard) {
+		exit_status = EXIT_FAILURE;
+		goto clean_end;
+	}
+	wait_start_vpn();
+	log_message_level(2, "Starting wireguard setup routine.");
+#endif
+
 	/* Start wireguard setup ... */
 	if (wireguard_setup() == -1) {
 		log_error(errno, "Could not setup wireguard.");
@@ -254,12 +297,7 @@ int main (int argc, char **argv) {
 		goto clean_end;
 	}
 
-	wg_netif->tunfd = init_tun();
-	if (wg_netif->tunfd < 0) {
-		log_error(errno, "Could not create tun device file.");
-		exit_status = EXIT_FAILURE;
-		goto clean_end;
-	}
+	wg_netif->tunfd = tunfd;
 
 	do {
 		log_message("Starting Wireguard VPN");

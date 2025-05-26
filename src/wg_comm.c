@@ -31,6 +31,135 @@ static inline void init_timeout(struct timeval *timeout) {
 	timeout->tv_usec = SELECT_DELAY_USEC;
 }
 
+#ifdef WG_AUTO_CONNECT
+#define VPN_START_EVENT  7177   //wg_autoc --> vpn start -->  wireguard-c daemon
+#define CIDR_NUM  33
+
+const char *cidr_string[CIDR_NUM] = {
+    "0.0.0.0",
+    "128.0.0.0", "192.0.0.0", "224.0.0.0", "240.0.0.0",
+    "248.0.0.0", "252.0.0.0", "254.0.0.0", "255.0.0.0",
+    "255.128.0.0", "255.192.0.0", "255.224.0.0", "255.240.0.0",
+    "255.248.0.0", "255.252.0.0", "255.254.0.0", "255.255.0.0",
+    "255.255.128.0", "255.255.192.0", "255.255.224.0", "255.255.240.0",
+    "255.255.248.0", "255.255.252.0", "255.255.254.0", "255.255.255.0",
+    "255.255.255.128", "255.255.255.192", "255.255.255.224", "255.255.255.240",
+    "255.255.255.248", "255.255.255.252", "255.255.255.254", "255.255.255.255"
+};
+
+/* wg_autoc --> wireguard-c daemon */
+int create_loopback_socket(void) {
+	struct sockaddr_in addr;
+	int loopsd, yes = 1;
+
+	addr.sin_family = AF_INET;
+	addr.sin_addr.s_addr = htonl(INADDR_ANY);
+	addr.sin_port = htons(VPN_START_EVENT);
+
+	loopsd = socket(PF_INET, SOCK_DGRAM, 0);
+	setsockopt(loopsd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof (yes));
+	if (bind(loopsd, (struct sockaddr *)&addr, sizeof (addr)) < 0) {
+		log_error(errno, "Could not bind the socket");
+		close(loopsd);
+		return -1;
+	}
+
+	return loopsd;
+}
+
+/*
+ * Wait the <start-vpn> event from wg_autoc(autoconnect client)
+ */
+void wait_start_vpn(void) {
+	while (!end_wireguard) {
+		if (config.start_vpn) {
+			break;
+		}
+		usleep(1000);		
+	}
+}
+
+/*
+ * Thread func:
+ *		- Receive auto-connect vpn info and <start-vpn> event ..
+ *		- loopback inet socket: wg_autoc --> wireguard-c daemon
+ */
+void *recv_ac_vpninfo(void *argument) {
+	struct comm_args *args = argument;
+	int sd = args->sockfd;
+
+	int r_select;
+	ssize_t r;
+	fd_set fd_select;
+	struct timeval timeout;
+	ac_message_t rmsg;
+	struct sockaddr_in addr;
+	socklen_t len = sizeof(struct sockaddr_in);
+
+	log_message_level(1, "Waiting event messages from wg_autoc(auto-connect client)...");
+
+	while (!end_wireguard) {
+		FD_ZERO(&fd_select);
+		FD_SET(sd, &fd_select);
+
+		init_timeout(&timeout);
+		r_select = select(sd + 1, &fd_select, NULL, NULL, &timeout);
+
+		if (r_select > 0) {
+			memset(&rmsg, 0, sizeof(rmsg));
+			r = recvfrom(sd, &rmsg, sizeof(rmsg), 0, (struct sockaddr *) &addr, &len);
+
+			if (r == sizeof(rmsg)) {
+				if ((rmsg.type == SEND_VPN_INFORMATION) || (rmsg.type == SEND_VPN_INFORMATION_AGAIN)) {
+					if (rmsg.type == SEND_VPN_INFORMATION) {
+						log_message_level(1, "<SEND_VPN_INFORMATION> message received thru loopback socket.");
+
+						log_message_level(1, "||| peer vpn IP           : [%s]", inet_ntoa(rmsg.vpnIP));
+						log_message_level(1, "||| peer vpn Netmask      : [%s]", inet_ntoa(rmsg.vpnNetmask));
+						log_message_level(1, "||| peer public_key       : [%s]", rmsg.public_key);
+						log_message_level(1, "||| peer endpoint IP      : [%s]", inet_ntoa(rmsg.epIP));
+						log_message_level(1, "||| peer endpoint Port    : [%d]", rmsg.epPort);
+						log_message_level(1, "||| peer allowed IPs      : [%s]", rmsg.allowed_ips);
+						log_message_level(1, "||| my vpn IP             : [%s]", inet_ntoa(rmsg.clientIP));
+					}
+
+					exec_down(NULL);  /* ifconfig tun0 down */
+
+					/* my vpn info */
+					config.vpnIP.s_addr = rmsg.clientIP.s_addr;
+
+					/* peer vpn info */
+					config.peer_vpnIP.s_addr = rmsg.vpnIP.s_addr;
+					config.vpnNetmask.s_addr = rmsg.vpnNetmask.s_addr;
+					for (int i=0; i<CIDR_NUM; i++) {
+						if (!strcmp(cidr_string[i], inet_ntoa(rmsg.vpnNetmask))) {
+							config.vpnNetmask_CIDR = i;
+							break;
+						}
+					} 
+					memcpy(config.public_key, rmsg.public_key, WG_KEY_LEN_BASE64-1);
+					config.epIP.s_addr = rmsg.epIP.s_addr;
+					config.peerport = rmsg.epPort;
+					memcpy(config.allowed_ips, rmsg.allowed_ips, sizeof(config.allowed_ips));
+
+				} else if (rmsg.type == START_VPN) {
+					log_message_level(1, "<START_VPN> message received thru loopback socket.");
+					config.start_vpn = 1;
+					exec_up(NULL);  /* ifconfig tun0 up */
+
+				} else {
+					log_message_level(2, "<UNKNOWN> message received.");
+				}
+			}
+		}
+		usleep(100);
+	}
+
+	if (sd > 0) close(sd);
+	return NULL;
+}
+#endif
+
 /* Create the UDP socket
  * Bind it to config.localIP
  *            config.localport (localport > 0)
@@ -40,6 +169,7 @@ int create_socket(void) {
 	int sockfd;
 	struct sockaddr_in localaddr, tmp_addr;
 	socklen_t tmp_addr_len;
+	int yes = 1;
 
 	/* Socket creation */
 	log_message_level(2, "Creating the UDP socket...");
@@ -69,6 +199,7 @@ int create_socket(void) {
 	localaddr.sin_family = AF_INET;
 	localaddr.sin_addr.s_addr = config.localIP.s_addr;
 	if (config.localport != 0) localaddr.sin_port = htons(config.localport);
+	setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof (yes));
 	if (bind(sockfd, (struct sockaddr *)&localaddr, sizeof(localaddr)) < 0) {
 		log_error(errno,
 				"Could not bind the socket to the local IP address (%s port %u)",

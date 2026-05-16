@@ -30,5 +30,5 @@ Good luck~ 😎 <br>
   https://slowbootkernelhacks.blogspot.com/2023/02/esp32-wireguard-nat-router-pqc.html <br>
   https://slowbootkernelhacks.blogspot.com/2023/01/orangepi-r1-plus-lts-pqc-wireguard-vpn.html <br>
   <br>
-  (***) WireGuard is a registered trademark of Jason A. Donenfeld.
+  (*) WireGuard is a registered trademark of Jason A. Donenfeld.
 

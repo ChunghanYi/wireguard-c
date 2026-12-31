@@ -414,7 +414,6 @@ static void wireguardif_process_data_message(struct wireguard_device *device, st
 									}
 
 									write_tun(device->netif->tunfd, pbuf->payload, pbuf->tot_len);
-									pbuf = NULL;
 								}
 							} else {
 								// IP header is corrupt or lied about packet size
